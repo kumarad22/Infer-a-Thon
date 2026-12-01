@@ -2,9 +2,9 @@
 
 A conversational group expense management MVP. The application uses a Next.js frontend, a modular FastAPI backend, and PostgreSQL. Financial calculations and approval rules will be enforced by the backend.
 
-## Current scaffold
+## Current implementation
 
-This repository currently contains the project boilerplate and a backend health endpoint. Expense workflows are not implemented yet.
+The frontend has an interactive, local-first trip dashboard with group creation, member management, invitation acceptance, and a shared text conversation. Demo data is stored in the browser on the current device. The FastAPI backend currently exposes a health endpoint; expense extraction, approvals, and ledger workflows are not implemented yet.
 
 ## Requirements
 
