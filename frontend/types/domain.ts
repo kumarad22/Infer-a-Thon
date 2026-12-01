@@ -16,6 +16,32 @@ export type GroupMessage = {
   createdAt: string;
 };
 
+export type ExpenseAllocation = {
+  memberId: string;
+  memberName: string;
+  shareAmountPaise: number;
+  allocationMethod: string;
+};
+
+export type ExpenseProposal = {
+  id: string;
+  groupId: string;
+  title: string;
+  totalAmountPaise: number;
+  currency: string;
+  payerMemberId: string;
+  payerName: string;
+  createdByMemberId: string;
+  expenseDate: string;
+  allocationType: string;
+  status: "PENDING_APPROVAL" | "CONFIRMED" | "REJECTED" | string;
+  currentVersion: number;
+  createdAt: string;
+  confirmedAt: string | null;
+  approvalStatus: "PENDING" | "APPROVED" | "REJECTED" | "MISSING" | string;
+  allocations: ExpenseAllocation[];
+};
+
 export type TripGroup = {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
-import type { CreateGroupRequest, CreateMemberRequest, CreateMessageRequest, GroupExpenseApi } from "@/types/api";
-import type { GroupMember, GroupMessage, TripGroup } from "@/types/domain";
+import type { CreateExpenseRequest, CreateGroupRequest, CreateMemberRequest, CreateMessageRequest, ExpenseDecisionRequest, GroupExpenseApi } from "@/types/api";
+import type { ExpenseProposal, GroupMember, GroupMessage, TripGroup } from "@/types/domain";
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -33,4 +33,8 @@ export const apiClient: GroupExpenseApi = {
   replaceAliases: (memberId: string, aliases: string[]) => request<GroupMember>(`/members/${memberId}/aliases`, { method: "PUT", body: JSON.stringify({ aliases }), headers: { "Content-Type": "application/json" } }),
   acceptInvitation: (invitationId: string) => request<GroupMember>(`/invitations/${invitationId}/accept`, { method: "POST" }),
   sendMessage: (groupId: string, input: CreateMessageRequest) => request<GroupMessage>(`/groups/${groupId}/messages`, json(input)),
+  listExpenses: (groupId: string) => request<ExpenseProposal[]>(`/groups/${groupId}/expenses`),
+  createExpense: (groupId: string, input: CreateExpenseRequest) => request<ExpenseProposal>(`/groups/${groupId}/expenses`, json(input)),
+  approveExpense: (expenseId: string, input: ExpenseDecisionRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/approve`, json(input)),
+  rejectExpense: (expenseId: string, input: ExpenseDecisionRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/reject`, json(input)),
 };

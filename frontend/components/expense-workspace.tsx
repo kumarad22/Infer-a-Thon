@@ -3,7 +3,7 @@
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { apiClient } from "@/services/api-client";
 import { createDemoWorkspace, createId, loadWorkspace, saveWorkspace } from "@/services/workspace-store";
-import type { GroupMember, MembershipStatus, TripGroup, WorkspaceData } from "@/types/domain";
+import type { ExpenseProposal, GroupMember, MembershipStatus, TripGroup, WorkspaceData } from "@/types/domain";
 
 const API_MODE = process.env.NEXT_PUBLIC_DATA_SOURCE === "api";
 
@@ -62,6 +62,19 @@ function formatTime(value: string): string {
   return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(new Date(value));
 }
 
+function formatMoney(amountPaise: number): string {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amountPaise / 100);
+}
+
+function rupeesToPaise(value: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const rupees = Number(match[1]);
+  const paise = Number((match[2] ?? "").padEnd(2, "0"));
+  const total = rupees * 100 + paise;
+  return Number.isSafeInteger(total) && total > 0 ? total : null;
+}
+
 function formatDay(value: string): string {
   return new Intl.DateTimeFormat("en-IN", { weekday: "long", month: "long", day: "numeric", timeZone: "Asia/Kolkata" }).format(new Date(value));
 }
@@ -92,10 +105,11 @@ export default function ExpenseWorkspace() {
   const [activeView, setActiveView] = useState<"conversation" | "people">("conversation");
   const [messageDraft, setMessageDraft] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [modal, setModal] = useState<"create-group" | "manage-people" | null>(null);
+  const [modal, setModal] = useState<"create-group" | "manage-people" | "create-expense" | null>(null);
   const [notice, setNotice] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [apiConnected, setApiConnected] = useState(false);
+  const [expensesByGroup, setExpensesByGroup] = useState<Record<string, ExpenseProposal[]>>({});
   const conversationScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -136,6 +150,22 @@ export default function ExpenseWorkspace() {
   const activeMembers = selectedGroup?.members.filter((member) => member.status === "ACTIVE") ?? [];
   const selectedMember = activeMembers.find((member) => member.id === workspace.selectedMemberId) ?? activeMembers[0];
   const invitedCount = selectedGroup?.members.filter((member) => member.status === "INVITED").length ?? 0;
+  const groupExpenses = selectedGroup ? expensesByGroup[selectedGroup.id] ?? [] : [];
+  const selectedGroupId = selectedGroup?.id;
+
+  useEffect(() => {
+    if (!API_MODE || !selectedGroupId) return;
+    const groupId = selectedGroupId;
+    let active = true;
+    apiClient.listExpenses(groupId)
+      .then((expenses) => {
+        if (active) setExpensesByGroup((current) => ({ ...current, [groupId]: expenses }));
+      })
+      .catch((error: unknown) => {
+        if (active) setNotice(error instanceof Error ? error.message : "Could not load expense proposals.");
+      });
+    return () => { active = false; };
+  }, [selectedGroupId]);
 
   useEffect(() => {
     if (activeView !== "conversation") return;
@@ -179,8 +209,66 @@ export default function ExpenseWorkspace() {
         };
       });
       setNotice(`“${group.name}” was deleted.`);
+      setExpensesByGroup((current) => {
+        const next = { ...current };
+        delete next[group.id];
+        return next;
+      });
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not delete the trip.");
+    }
+  }
+
+  async function createExpense(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!API_MODE || !selectedGroup || !selectedMember) return;
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get("title") ?? "").trim();
+    const totalAmountPaise = rupeesToPaise(String(form.get("amount") ?? ""));
+    const payerMemberId = String(form.get("payerMemberId") ?? "");
+    const participantMemberIds = form.getAll("participantMemberIds").map(String);
+    const expenseDate = String(form.get("expenseDate") ?? "");
+    if (!title || !totalAmountPaise || !payerMemberId || !participantMemberIds.length || !expenseDate) {
+      setNotice("Enter an expense name, valid amount and date, payer, and at least one participant.");
+      return;
+    }
+    try {
+      const expense = await apiClient.createExpense(selectedGroup.id, {
+        title,
+        totalAmountPaise,
+        payerMemberId,
+        createdByMemberId: selectedMember.id,
+        participantMemberIds,
+        expenseDate,
+      });
+      setExpensesByGroup((current) => ({
+        ...current,
+        [selectedGroup.id]: [expense, ...(current[selectedGroup.id] ?? [])],
+      }));
+      setModal(null);
+      setNotice("Expense proposal sent to the payer for approval.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not create the expense proposal.");
+    }
+  }
+
+  async function decideExpense(expense: ExpenseProposal, approve: boolean) {
+    if (!selectedMember || selectedMember.id !== expense.payerMemberId) {
+      setNotice("Only the payer can approve or reject this proposal.");
+      return;
+    }
+    try {
+      const input = { memberId: selectedMember.id, versionNumber: expense.currentVersion };
+      const updated = approve
+        ? await apiClient.approveExpense(expense.id, input)
+        : await apiClient.rejectExpense(expense.id, input);
+      setExpensesByGroup((current) => ({
+        ...current,
+        [expense.groupId]: (current[expense.groupId] ?? []).map((item) => item.id === expense.id ? updated : item),
+      }));
+      setNotice(approve ? "Expense approved and confirmed." : "Expense proposal rejected.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not update the expense proposal.");
     }
   }
 
@@ -435,12 +523,25 @@ export default function ExpenseWorkspace() {
                           </article>;
                         })}
                       </div>
-                    )) : <div className="empty-conversation"><span className="empty-chat-icon"><Icon name="chat" size={25} /></span><h3>Start the conversation</h3><p>Share the plan, a useful link, or an expense with your group.</p></div>}
+                    )) : groupExpenses.length === 0 ? <div className="empty-conversation"><span className="empty-chat-icon"><Icon name="chat" size={25} /></span><h3>Start the conversation</h3><p>Share the plan, a useful link, or an expense with your group.</p></div> : null}
+                    {groupExpenses.map((expense) => (
+                      <article className="expense-card" key={expense.id}>
+                        <div className="expense-card-heading"><span className="expense-card-label">EXPENSE PROPOSAL</span><span className={`expense-status expense-status-${expense.status.toLowerCase()}`}>{expense.status.replaceAll("_", " ")}</span></div>
+                        <h3>{expense.title}</h3>
+                        <div className="expense-summary"><strong>{formatMoney(expense.totalAmountPaise)}</strong><span>Paid by {expense.payerName}</span><span>{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${expense.expenseDate}T12:00:00`))}</span></div>
+                        <div className="expense-allocation-list" aria-label="Equal expense split">
+                          {expense.allocations.map((allocation) => <div className="expense-allocation-row" key={allocation.memberId}><span>{allocation.memberName}</span><strong>{formatMoney(allocation.shareAmountPaise)}</strong></div>)}
+                        </div>
+                        {expense.status === "PENDING_APPROVAL" && (selectedMember?.id === expense.payerMemberId ? (
+                          <div className="expense-card-actions"><button className="plain-button" type="button" onClick={() => void decideExpense(expense, false)}>Reject</button><button className="primary-button compact" type="button" onClick={() => void decideExpense(expense, true)}><Icon name="check" size={15} /> Approve</button></div>
+                        ) : <p className="expense-waiting">Waiting for {expense.payerName} to review this split.</p>)}
+                      </article>
+                    ))}
                   </div>
 
                   <div className="composer-area">
                     <div className="composer-identity"><span>Sending as</span><label className="sender-select-wrap"><Avatar name={selectedMember?.displayName ?? "Select member"} index={Math.max(0, activeMembers.findIndex((member) => member.id === selectedMember?.id))} /><select aria-label="Select message sender" value={selectedMember?.id ?? ""} onChange={(event) => setWorkspace((current) => ({ ...current, selectedMemberId: event.target.value }))} disabled={!activeMembers.length}>{activeMembers.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}</select><span className="select-caret"><Icon name="chevron" size={14} /></span></label></div>
-                    <form className="composer" onSubmit={handleComposerSubmit}><textarea aria-label="Write a message" value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message the group…" rows={2} disabled={!selectedMember} /><div className="composer-tools"><span className="composer-hint">Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</span><div className="composer-actions"><button className="icon-button composer-utility" type="button" title="Media uploads are coming in a later milestone" aria-label="Media uploads coming soon"><Icon name="paperclip" size={18} /></button><button className="icon-button composer-utility" type="button" title="Emoji support is coming soon" aria-label="Emoji support coming soon"><Icon name="smile" size={18} /></button><button className="send-button" type="button" onClick={() => void sendMessage()} disabled={!messageDraft.trim() || !selectedMember || sendingMessage}>{sendingMessage ? "Sending…" : "Send"} <Icon name="send" size={15} /></button></div></div></form>
+                    <form className="composer" onSubmit={handleComposerSubmit}><textarea aria-label="Write a message" value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message the group…" rows={2} disabled={!selectedMember} /><div className="composer-tools"><span className="composer-hint">Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</span><div className="composer-actions">{API_MODE && <button className="expense-add-button" type="button" onClick={() => setModal("create-expense")} disabled={!selectedMember}><Icon name="plus" size={15} /> Expense</button>}<button className="icon-button composer-utility" type="button" title="Media uploads are coming in a later milestone" aria-label="Media uploads coming soon"><Icon name="paperclip" size={18} /></button><button className="icon-button composer-utility" type="button" title="Emoji support is coming soon" aria-label="Emoji support coming soon"><Icon name="smile" size={18} /></button><button className="send-button" type="button" onClick={() => void sendMessage()} disabled={!messageDraft.trim() || !selectedMember || sendingMessage}>{sendingMessage ? "Sending…" : "Send"} <Icon name="send" size={15} /></button></div></div></form>
                   </div>
                 </section>
               ) : (
@@ -464,6 +565,8 @@ export default function ExpenseWorkspace() {
       {notice && <div className="toast" role="status"><span><Icon name="check" size={16} /></span>{notice}<button type="button" className="toast-close" onClick={() => setNotice("")} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
 
       {modal === "create-group" && <Modal title="Plan something together." subtitle="Start with the basics. You can add people and details later." onClose={() => { setModal(null); setNotice(""); }}><form className="modal-form" onSubmit={createGroup}><label>Trip name<input name="name" placeholder="e.g. A long weekend in Jaipur" required autoFocus /></label><div className="form-row"><label>Starts<input type="date" name="startDate" required /></label><label>Ends<input type="date" name="endDate" required /></label></div><label>Who’s coming?<textarea name="members" placeholder={'Add names, separated by commas\nMaya, Rahul, Neha'} rows={3} required /></label><p className="form-note"><Icon name="spark" size={15} /> These are demo members for your shared group.</p><div className="modal-actions"><button className="plain-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="primary-button" type="submit">Create trip <Icon name="arrow" size={16} /></button></div></form></Modal>}
+
+      {modal === "create-expense" && selectedGroup && <Modal title="Add an expense proposal." subtitle="Split it equally and send it to the payer for approval." onClose={() => { setModal(null); setNotice(""); }}><form className="modal-form" onSubmit={createExpense}><label>What was it for?<input name="title" placeholder="e.g. Dinner at the beach" required autoFocus maxLength={140} /></label><label>Total amount (₹)<input name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0.00" required /></label><label>Expense date<input name="expenseDate" type="date" min={selectedGroup.startDate} max={selectedGroup.endDate} defaultValue={selectedGroup.startDate} required /></label><label>Paid by<select name="payerMemberId" defaultValue={selectedMember?.id ?? ""} required>{activeMembers.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}</select></label><fieldset className="expense-participant-fieldset"><legend>Split equally between</legend>{activeMembers.map((member) => <label className="expense-participant-option" key={member.id}><input type="checkbox" name="participantMemberIds" value={member.id} defaultChecked /><span>{member.displayName}</span></label>)}</fieldset><p className="form-note"><Icon name="spark" size={15} /> The payer must approve before this enters the confirmed ledger.</p><div className="modal-actions"><button className="plain-button" type="button" onClick={() => setModal(null)}>Cancel</button><button className="primary-button" type="submit">Send for approval <Icon name="arrow" size={16} /></button></div></form></Modal>}
 
       {modal === "manage-people" && selectedGroup && <Modal title="Your people, your trip." subtitle="Manage the simulated members in this group." onClose={() => { setModal(null); setNotice(""); }}><div className="manage-list"><MemberList group={selectedGroup} onAccept={acceptInvite} onEdit={updateMember} /></div><form className="modal-add-member" onSubmit={addMember}><p className="form-section-label">ADD SOMEONE</p><label>Name<input name="displayName" placeholder="Their display name" required /></label><label>Aliases <span className="optional-label">OPTIONAL</span><input name="aliases" placeholder="e.g. nickname, short name" /></label><label>Membership<select name="status" defaultValue="ACTIVE"><option value="ACTIVE">Active now</option><option value="INVITED">Invite pending</option></select></label><button className="primary-button full-button" type="submit"><Icon name="plus" size={16} /> Add person</button></form></Modal>}
     </main>
