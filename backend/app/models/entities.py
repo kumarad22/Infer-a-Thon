@@ -127,6 +127,7 @@ class Expense(Base):
     allocation_type: Mapped[str] = mapped_column(String(24), nullable=False, default="EQUAL")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_APPROVAL", index=True)
     current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    confirmed_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -135,20 +136,53 @@ class Expense(Base):
     creator: Mapped[GroupMember] = relationship(foreign_keys=[created_by_member_id])
     versions: Mapped[list["ExpenseVersion"]] = relationship(back_populates="expense", cascade="all, delete-orphan", order_by="ExpenseVersion.version_number")
     approvals: Mapped[list["ExpenseApproval"]] = relationship(back_populates="expense", cascade="all, delete-orphan")
+    disputes: Mapped[list["Dispute"]] = relationship(back_populates="expense", cascade="all, delete-orphan")
 
 
 class ExpenseVersion(Base):
     __tablename__ = "expense_versions"
-    __table_args__ = (UniqueConstraint("expense_id", "version_number", name="uq_expense_version_number"),)
+    __table_args__ = (
+        UniqueConstraint("expense_id", "version_number", name="uq_expense_version_number"),
+        CheckConstraint("total_amount_paise > 0", name="ck_expense_versions_positive_total"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     expense_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("expenses.id", ondelete="CASCADE"), nullable=False, index=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(140), nullable=False)
+    total_amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    expense_date: Mapped[date] = mapped_column(Date, nullable=False)
+    allocation_type: Mapped[str] = mapped_column(String(24), nullable=False, default="EQUAL")
+    allocation_mode: Mapped[str] = mapped_column(String(28), nullable=False, default="EQUAL")
+    payer_allocation_type: Mapped[str] = mapped_column(String(24), nullable=False, default="EQUAL")
+    payer_allocation_mode: Mapped[str] = mapped_column(String(28), nullable=False, default="EQUAL")
     change_reason: Mapped[str | None] = mapped_column(Text)
+    is_dormant: Mapped[bool] = mapped_column(default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     expense: Mapped[Expense] = relationship(back_populates="versions")
     allocations: Mapped[list["ExpenseAllocation"]] = relationship(back_populates="version", cascade="all, delete-orphan", order_by="ExpenseAllocation.position")
+    payer_allocations: Mapped[list["ExpensePayerAllocation"]] = relationship(back_populates="version", cascade="all, delete-orphan", order_by="ExpensePayerAllocation.position")
+
+
+class ExpensePayerAllocation(Base):
+    __tablename__ = "expense_payer_allocations"
+    __table_args__ = (
+        UniqueConstraint("expense_version_id", "member_id", name="uq_expense_payer_allocation_member"),
+        CheckConstraint("amount_paise >= 0", name="ck_expense_payer_allocations_nonnegative_amount"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    expense_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("expense_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("group_members.id", ondelete="RESTRICT"), nullable=False, index=True)
+    amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
+    allocation_method: Mapped[str] = mapped_column(String(24), nullable=False, default="EQUAL")
+    split_value: Mapped[str | None] = mapped_column(String(32))
+    split_value_source: Mapped[str] = mapped_column(String(20), nullable=False, default="NOT_NEEDED")
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    version: Mapped[ExpenseVersion] = relationship(back_populates="payer_allocations")
+    member: Mapped[GroupMember] = relationship()
 
 
 class ExpenseAllocation(Base):
@@ -160,6 +194,8 @@ class ExpenseAllocation(Base):
     member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("group_members.id", ondelete="RESTRICT"), nullable=False, index=True)
     share_amount_paise: Mapped[int] = mapped_column(Integer, nullable=False)
     allocation_method: Mapped[str] = mapped_column(String(24), nullable=False, default="EQUAL")
+    split_value: Mapped[str | None] = mapped_column(String(32))
+    split_value_source: Mapped[str] = mapped_column(String(20), nullable=False, default="NOT_NEEDED")
     position: Mapped[int] = mapped_column(Integer, nullable=False)
 
     version: Mapped[ExpenseVersion] = relationship(back_populates="allocations")
@@ -185,3 +221,18 @@ class ExpenseApproval(Base):
     expense: Mapped[Expense] = relationship(back_populates="approvals")
     version: Mapped[ExpenseVersion] = relationship()
     member: Mapped[GroupMember] = relationship()
+
+
+class Dispute(Base):
+    __tablename__ = "disputes"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    expense_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("expenses.id", ondelete="CASCADE"), nullable=False, index=True)
+    raised_by_member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("group_members.id", ondelete="RESTRICT"), nullable=False, index=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="OPEN", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    expense: Mapped[Expense] = relationship(back_populates="disputes")
+    raised_by: Mapped[GroupMember] = relationship()

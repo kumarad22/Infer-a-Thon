@@ -1,5 +1,5 @@
-import type { CreateExpenseRequest, CreateGroupRequest, CreateMemberRequest, CreateMessageRequest, ExpenseDecisionRequest, GroupExpenseApi } from "@/types/api";
-import type { ExpenseProposal, GroupMember, GroupMessage, TripGroup } from "@/types/domain";
+import type { CreateDisputeRequest, CreateExpenseRequest, CreateGroupRequest, CreateMemberRequest, CreateMessageRequest, DisputeMemberRequest, EditDisputeRequest, ExpenseDecisionRequest, ExpenseManageRequest, GroupExpenseApi, ReviseExpenseRequest } from "@/types/api";
+import type { ExpenseProposal, GroupBalance, GroupMember, GroupMessage, TripGroup } from "@/types/domain";
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
@@ -34,7 +34,14 @@ export const apiClient: GroupExpenseApi = {
   acceptInvitation: (invitationId: string) => request<GroupMember>(`/invitations/${invitationId}/accept`, { method: "POST" }),
   sendMessage: (groupId: string, input: CreateMessageRequest) => request<GroupMessage>(`/groups/${groupId}/messages`, json(input)),
   listExpenses: (groupId: string) => request<ExpenseProposal[]>(`/groups/${groupId}/expenses`),
+  getBalances: (groupId: string) => request<GroupBalance>(`/groups/${groupId}/balances`),
   createExpense: (groupId: string, input: CreateExpenseRequest) => request<ExpenseProposal>(`/groups/${groupId}/expenses`, json(input)),
   approveExpense: (expenseId: string, input: ExpenseDecisionRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/approve`, json(input)),
   rejectExpense: (expenseId: string, input: ExpenseDecisionRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/reject`, json(input)),
+  reviseExpense: (expenseId: string, input: ReviseExpenseRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/revise`, { method: "PUT", body: JSON.stringify(input) }),
+  raiseDispute: (expenseId: string, input: CreateDisputeRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/disputes`, json(input)),
+  reviseDispute: (expenseId: string, disputeId: string, input: ReviseExpenseRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/disputes/${disputeId}/revise`, { method: "PUT", body: JSON.stringify(input) }),
+  editDispute: (expenseId: string, disputeId: string, input: EditDisputeRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/disputes/${disputeId}`, { method: "PATCH", body: JSON.stringify(input) }),
+  withdrawDispute: (expenseId: string, disputeId: string, input: DisputeMemberRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/disputes/${disputeId}`, { method: "DELETE", body: JSON.stringify(input) }),
+  voidExpense: (expenseId: string, input: ExpenseManageRequest) => request<ExpenseProposal>(`/expenses/${expenseId}/void`, json(input)),
 };
