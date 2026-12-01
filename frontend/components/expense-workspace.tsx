@@ -1,10 +1,13 @@
 "use client";
 
 import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { apiClient } from "@/services/api-client";
 import { createDemoWorkspace, createId, loadWorkspace, saveWorkspace } from "@/services/workspace-store";
 import type { GroupMember, MembershipStatus, TripGroup, WorkspaceData } from "@/types/domain";
 
-type IconName = "grid" | "chat" | "users" | "plus" | "chevron" | "search" | "calendar" | "send" | "smile" | "paperclip" | "more" | "close" | "check" | "arrow" | "spark" | "leaf" | "clock" | "back" | "edit";
+const API_MODE = process.env.NEXT_PUBLIC_DATA_SOURCE === "api";
+
+type IconName = "grid" | "chat" | "users" | "plus" | "chevron" | "search" | "calendar" | "send" | "smile" | "paperclip" | "more" | "close" | "check" | "arrow" | "spark" | "leaf" | "clock" | "back" | "edit" | "trash";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, string> = {
@@ -27,6 +30,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     clock: "M12 8v4l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
     back: "m15 18-6-6 6-6M9 12h12",
     edit: "M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4z",
+    trash: "M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6",
   };
 
   return (
@@ -81,22 +85,51 @@ function Modal({ title, subtitle, onClose, children }: { title: string; subtitle
 }
 
 export default function ExpenseWorkspace() {
-  const [workspace, setWorkspace] = useState<WorkspaceData>(() => createDemoWorkspace());
+  const [workspace, setWorkspace] = useState<WorkspaceData>(() => API_MODE
+    ? { groups: [], selectedGroupId: "", selectedMemberId: "" }
+    : createDemoWorkspace());
   const [hydrated, setHydrated] = useState(false);
   const [activeView, setActiveView] = useState<"conversation" | "people">("conversation");
   const [messageDraft, setMessageDraft] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [modal, setModal] = useState<"create-group" | "manage-people" | null>(null);
   const [notice, setNotice] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [apiConnected, setApiConnected] = useState(false);
   const conversationScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setWorkspace(loadWorkspace());
-    setHydrated(true);
+    if (!API_MODE) {
+      setWorkspace(loadWorkspace());
+      setHydrated(true);
+      return;
+    }
+
+    let active = true;
+    apiClient.listGroups()
+      .then((groups) => {
+        if (!active) return;
+        const firstGroup = groups[0];
+        const firstMember = firstGroup?.members.find((member) => member.status === "ACTIVE");
+        setWorkspace({
+          groups,
+          selectedGroupId: firstGroup?.id ?? "",
+          selectedMemberId: firstMember?.id ?? "",
+        });
+        setApiConnected(true);
+        setHydrated(true);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setApiConnected(false);
+        setNotice(error instanceof Error ? error.message : "Could not load groups from the API.");
+        setHydrated(true);
+      });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    if (hydrated) saveWorkspace(workspace);
+    if (hydrated && !API_MODE) saveWorkspace(workspace);
   }, [hydrated, workspace]);
 
   const selectedGroup = workspace.groups.find((group) => group.id === workspace.selectedGroupId) ?? workspace.groups[0];
@@ -128,34 +161,73 @@ export default function ExpenseWorkspace() {
     setActiveView("conversation");
   }
 
-  function sendMessage() {
+  async function deleteGroup(group: TripGroup) {
+    if (!window.confirm(`Delete “${group.name}” and all its members and messages? This cannot be undone.`)) return;
+    try {
+      if (API_MODE) await apiClient.deleteGroup(group.id);
+      setWorkspace((current) => {
+        const groups = current.groups.filter((item) => item.id !== group.id);
+        const nextGroup = groups[0];
+        const selectedGroupWasDeleted = current.selectedGroupId === group.id;
+        return {
+          ...current,
+          groups,
+          selectedGroupId: selectedGroupWasDeleted ? nextGroup?.id ?? "" : current.selectedGroupId,
+          selectedMemberId: selectedGroupWasDeleted
+            ? nextGroup?.members.find((member) => member.status === "ACTIVE")?.id ?? ""
+            : current.selectedMemberId,
+        };
+      });
+      setNotice(`“${group.name}” was deleted.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not delete the trip.");
+    }
+  }
+
+  async function sendMessage() {
     const content = messageDraft.trim();
-    if (!content || !selectedGroup || !selectedMember) return;
-    const message = { id: createId("message"), senderMemberId: selectedMember.id, content, createdAt: new Date().toISOString() };
-    const nextWorkspace: WorkspaceData = {
-      ...workspace,
-      groups: workspace.groups.map((group) => group.id === selectedGroup.id
-        ? { ...group, messages: [...group.messages, message] }
-        : group),
-    };
-    setWorkspace(nextWorkspace);
-    saveWorkspace(nextWorkspace);
-    setMessageDraft("");
+    if (!content || !selectedGroup || !selectedMember || sendingMessage) return;
+    setSendingMessage(true);
+    try {
+      if (API_MODE) {
+        const message = await apiClient.sendMessage(selectedGroup.id, {
+          senderMemberId: selectedMember.id,
+          content,
+        });
+        updateGroup(selectedGroup.id, (group) => ({ ...group, messages: [...group.messages, message] }));
+      } else {
+        const message = { id: createId("message"), senderMemberId: selectedMember.id, content, createdAt: new Date().toISOString() };
+        const nextWorkspace: WorkspaceData = {
+          ...workspace,
+          groups: workspace.groups.map((group) => group.id === selectedGroup.id
+            ? { ...group, messages: [...group.messages, message] }
+            : group),
+        };
+        setWorkspace(nextWorkspace);
+        saveWorkspace(nextWorkspace);
+      }
+      setMessageDraft("");
+    } catch (error) {
+        if (API_MODE) setApiConnected(false);
+      setNotice(error instanceof Error ? error.message : "Could not send the message.");
+    } finally {
+      setSendingMessage(false);
+    }
   }
 
   function handleComposerSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    sendMessage();
+    void sendMessage();
   }
 
   function handleComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   }
 
-  function createGroup(event: FormEvent<HTMLFormElement>) {
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
@@ -167,6 +239,30 @@ export default function ExpenseWorkspace() {
       return;
     }
     const uniqueNames = [...new Set(names.map((memberName) => memberName.replace(/\s+/g, " ")))];
+    if (API_MODE) {
+      try {
+        const group = await apiClient.createGroup({
+          name,
+          startDate,
+          endDate,
+          initialMembers: uniqueNames.map((displayName) => ({ displayName, aliases: [] })),
+        });
+        const firstActive = group.members.find((member) => member.status === "ACTIVE");
+        setWorkspace((current) => ({
+          ...current,
+          groups: [group, ...current.groups],
+          selectedGroupId: group.id,
+          selectedMemberId: firstActive?.id ?? "",
+        }));
+        setActiveView("conversation");
+        setModal(null);
+        setNotice("");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not create the trip.");
+      }
+      return;
+    }
+
     const members: GroupMember[] = uniqueNames.map((displayName) => ({
       id: createId("member"), displayName, aliases: [], status: "ACTIVE", createdAt: new Date().toISOString(),
     }));
@@ -179,38 +275,80 @@ export default function ExpenseWorkspace() {
     setNotice("");
   }
 
-  function addMember(event: FormEvent<HTMLFormElement>) {
+  async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedGroup) return;
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const displayName = String(form.get("displayName") ?? "").trim().replace(/\s+/g, " ");
     const aliasText = String(form.get("aliases") ?? "");
     const status = String(form.get("status") ?? "ACTIVE") as MembershipStatus;
     if (!displayName) return;
-    const member: GroupMember = {
-      id: createId("member"), displayName,
-      aliases: [...new Set(aliasText.split(",").map((alias) => alias.trim()).filter(Boolean))],
-      status: status === "INVITED" ? "INVITED" : "ACTIVE",
-      createdAt: new Date().toISOString(),
-    };
+    const aliases = [...new Set(aliasText.split(",").map((alias) => alias.trim()).filter(Boolean))];
+    let member: GroupMember;
+    if (API_MODE) {
+      try {
+        member = await apiClient.addMember(selectedGroup.id, {
+          displayName,
+          aliases,
+          status: status === "INVITED" ? "INVITED" : "ACTIVE",
+        });
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not add the member.");
+        return;
+      }
+    } else {
+      member = {
+        id: createId("member"), displayName, aliases,
+        status: status === "INVITED" ? "INVITED" : "ACTIVE",
+        createdAt: new Date().toISOString(),
+      };
+    }
     updateGroup(selectedGroup.id, (group) => ({ ...group, members: [...group.members, member] }));
     if (member.status === "ACTIVE" && activeMembers.length === 0) {
       setWorkspace((current) => ({ ...current, selectedMemberId: member.id }));
     }
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
-  function updateMember(memberId: string, updates: Partial<Pick<GroupMember, "displayName" | "aliases" | "status">>) {
+  async function updateMember(memberId: string, updates: Partial<Pick<GroupMember, "displayName" | "aliases" | "status">>) {
     if (!selectedGroup) return;
-    updateGroup(selectedGroup.id, (group) => ({
-      ...group,
-      members: group.members.map((member) => member.id === memberId ? { ...member, ...updates } : member),
-    }));
+    if (API_MODE) {
+      try {
+        let updated = selectedGroup.members.find((member) => member.id === memberId);
+        if (!updated) return;
+        if (updates.displayName !== undefined) updated = await apiClient.updateMember(memberId, { displayName: updates.displayName });
+        if (updates.aliases !== undefined) updated = await apiClient.replaceAliases(memberId, updates.aliases);
+        updateGroup(selectedGroup.id, (group) => ({
+          ...group,
+          members: group.members.map((member) => member.id === memberId ? updated! : member),
+        }));
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not update the member.");
+      }
+      return;
+    }
+
+    updateGroup(selectedGroup.id, (group) => ({ ...group, members: group.members.map((member) => member.id === memberId ? { ...member, ...updates } : member) }));
     if (updates.status === "ACTIVE") setNotice("Member accepted the invitation and is now active.");
   }
 
-  function acceptInvite(member: GroupMember) {
-    updateMember(member.id, { status: "ACTIVE" });
+  async function acceptInvite(member: GroupMember) {
+    if (API_MODE) {
+      if (!selectedGroup || !member.invitationId) {
+        setNotice("No pending invitation was found for this member.");
+        return;
+      }
+      try {
+        const accepted = await apiClient.acceptInvitation(member.invitationId);
+        updateGroup(selectedGroup.id, (group) => ({ ...group, members: group.members.map((candidate) => candidate.id === member.id ? accepted : candidate) }));
+        setNotice("Member accepted the invitation and is now active.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Could not accept the invitation.");
+      }
+      return;
+    }
+    await updateMember(member.id, { status: "ACTIVE" });
   }
 
   const messageDays = useMemo(() => {
@@ -240,11 +378,14 @@ export default function ExpenseWorkspace() {
         <label className="search-field"><Icon name="search" size={16} /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Find a trip" aria-label="Find a trip" /></label>
         <div className="trip-list">
           {filteredGroups.map((group, index) => (
-            <button key={group.id} className={`trip-link ${selectedGroup?.id === group.id ? "selected" : ""}`} type="button" onClick={() => selectGroup(group)}>
-              <span className={`trip-icon trip-icon-${avatarColor(index)}`}>{group.name.split(/[ ,]/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}</span>
-              <span className="trip-link-copy"><strong>{group.name}</strong><small>{formatTripDates(group.startDate, group.endDate)}</small></span>
-              {selectedGroup?.id === group.id && <span className="selected-dot" />}
-            </button>
+            <div className="trip-list-row" key={group.id}>
+              <button className={`trip-link ${selectedGroup?.id === group.id ? "selected" : ""}`} type="button" onClick={() => selectGroup(group)}>
+                <span className={`trip-icon trip-icon-${avatarColor(index)}`}>{group.name.split(/[ ,]/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}</span>
+                <span className="trip-link-copy"><strong>{group.name}</strong><small>{formatTripDates(group.startDate, group.endDate)}</small></span>
+                {selectedGroup?.id === group.id && <span className="selected-dot" />}
+              </button>
+              <button className="trip-delete-button" type="button" onClick={() => void deleteGroup(group)} aria-label={`Delete ${group.name}`} title={`Delete ${group.name}`}><Icon name="trash" size={15} /></button>
+            </div>
           ))}
           {filteredGroups.length === 0 && <p className="empty-search">No trips match that search.</p>}
         </div>
@@ -262,7 +403,7 @@ export default function ExpenseWorkspace() {
       <section className="workspace-main">
         <header className="topbar">
           <div className="breadcrumbs"><span>My trips</span><Icon name="chevron" size={14} /><strong>{selectedGroup?.name ?? "Your trips"}</strong></div>
-          <div className="topbar-actions"><span className="local-badge"><span /> Changes saved on this device</span><button className="icon-button" type="button" onClick={() => setModal("manage-people")} aria-label="Manage group"><Icon name="more" /></button></div>
+          <div className="topbar-actions"><span className="local-badge"><span /> {API_MODE ? apiConnected ? "Connected to trip server" : "Server unavailable" : "Changes saved on this device"}</span><button className="icon-button" type="button" onClick={() => setModal("manage-people")} aria-label="Manage group"><Icon name="more" /></button></div>
         </header>
 
         {selectedGroup ? (
@@ -270,7 +411,7 @@ export default function ExpenseWorkspace() {
             <section className="main-column">
               <div className="trip-heading">
                 <div className="trip-heading-copy"><div className="eyebrow"><span className="status-mark" /> UPCOMING TRIP</div><h1>{selectedGroup.name}</h1><div className="trip-meta"><span><Icon name="calendar" size={16} />{formatTripDates(selectedGroup.startDate, selectedGroup.endDate)}</span><span className="meta-separator" /><button className="members-summary" type="button" onClick={() => setActiveView("people")}><span className="avatar-stack">{activeMembers.slice(0, 3).map((member, index) => <Avatar key={member.id} name={member.displayName} index={index} />)}</span>{activeMembers.length} members{invitedCount > 0 && <span className="invited-inline">+{invitedCount} invited</span>}</button></div></div>
-                <button className="outline-button" type="button" onClick={() => setModal("manage-people")}><Icon name="users" size={16} /> Manage group</button>
+                <div className="trip-heading-actions"><button className="outline-button" type="button" onClick={() => setModal("manage-people")}><Icon name="users" size={16} /> Manage group</button><button className="danger-button" type="button" onClick={() => void deleteGroup(selectedGroup)}><Icon name="trash" size={15} /> Delete trip</button></div>
               </div>
 
               <div className="tab-bar" role="tablist" aria-label="Trip sections">
@@ -299,7 +440,7 @@ export default function ExpenseWorkspace() {
 
                   <div className="composer-area">
                     <div className="composer-identity"><span>Sending as</span><label className="sender-select-wrap"><Avatar name={selectedMember?.displayName ?? "Select member"} index={Math.max(0, activeMembers.findIndex((member) => member.id === selectedMember?.id))} /><select aria-label="Select message sender" value={selectedMember?.id ?? ""} onChange={(event) => setWorkspace((current) => ({ ...current, selectedMemberId: event.target.value }))} disabled={!activeMembers.length}>{activeMembers.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}</select><span className="select-caret"><Icon name="chevron" size={14} /></span></label></div>
-                    <form className="composer" onSubmit={handleComposerSubmit}><textarea aria-label="Write a message" value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message the group…" rows={2} disabled={!selectedMember} /><div className="composer-tools"><span className="composer-hint">Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</span><div className="composer-actions"><button className="icon-button composer-utility" type="button" title="Media uploads are coming in a later milestone" aria-label="Media uploads coming soon"><Icon name="paperclip" size={18} /></button><button className="icon-button composer-utility" type="button" title="Emoji support is coming soon" aria-label="Emoji support coming soon"><Icon name="smile" size={18} /></button><button className="send-button" type="button" onClick={sendMessage} disabled={!messageDraft.trim() || !selectedMember}>Send <Icon name="send" size={15} /></button></div></div></form>
+                    <form className="composer" onSubmit={handleComposerSubmit}><textarea aria-label="Write a message" value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message the group…" rows={2} disabled={!selectedMember} /><div className="composer-tools"><span className="composer-hint">Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</span><div className="composer-actions"><button className="icon-button composer-utility" type="button" title="Media uploads are coming in a later milestone" aria-label="Media uploads coming soon"><Icon name="paperclip" size={18} /></button><button className="icon-button composer-utility" type="button" title="Emoji support is coming soon" aria-label="Emoji support coming soon"><Icon name="smile" size={18} /></button><button className="send-button" type="button" onClick={() => void sendMessage()} disabled={!messageDraft.trim() || !selectedMember || sendingMessage}>{sendingMessage ? "Sending…" : "Send"} <Icon name="send" size={15} /></button></div></div></form>
                   </div>
                 </section>
               ) : (

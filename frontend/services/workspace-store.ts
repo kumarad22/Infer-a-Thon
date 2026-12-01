@@ -1,7 +1,6 @@
 import type { TripGroup, WorkspaceData } from "@/types/domain";
 
-// Frontend-first adapter. Replace with a FastAPI-backed implementation once
-// the group, member, and message endpoints are available.
+// Local demo adapter used when NEXT_PUBLIC_DATA_SOURCE is set to "local".
 const STORAGE_KEY = "group-expense-agent.workspace.v1";
 const DEMO_DATA_VERSION = 2;
 const DEMO_MESSAGE_TIMES: Record<string, string> = {

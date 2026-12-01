@@ -5,6 +5,7 @@ export type GroupMember = {
   displayName: string;
   aliases: string[];
   status: MembershipStatus;
+  invitationId?: string | null;
   createdAt: string;
 };
 
