@@ -4,7 +4,7 @@ A conversational group expense management MVP. The application uses a Next.js fr
 
 ## Current implementation
 
-The frontend has an interactive, local-first trip dashboard with group creation, member management, invitation acceptance, and a shared text conversation. Demo data is stored in the browser on the current device. The FastAPI backend currently exposes a health endpoint; expense extraction, approvals, and ledger workflows are not implemented yet.
+The Stage 1 frontend supports group creation, member management, simulated invitations, and shared text chat. It can use browser storage for a local demo or the FastAPI/PostgreSQL API for persistent group data. Expense extraction, approvals, media processing, and ledger workflows are later milestones.
 
 ## Requirements
 
@@ -14,21 +14,22 @@ The frontend has an interactive, local-first trip dashboard with group creation,
 
 ## Local setup
 
-1. Copy `.env.example` to `.env` if you need to change the local defaults. The committed scaffold includes a local-only `.env`; it is ignored by Git.
-2. Start PostgreSQL: `docker compose up -d db`
-3. Start the backend:
+1. Copy `.env.example` to `.env` if you need to change backend/PostgreSQL defaults. The local `.env` is ignored by Git.
+2. Start PostgreSQL from the project root: `docker compose up -d db`
+3. Set up and start the backend:
 
    ```powershell
    cd backend
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    pip install -r requirements.txt
+   alembic upgrade head
    uvicorn app.main:app --reload
    ```
 
    API docs: <http://localhost:8000/docs>; health check: <http://localhost:8000/health>.
 
-4. Start the frontend in another terminal:
+4. In `frontend`, copy `.env.example` to `.env.local`. Keep `NEXT_PUBLIC_DATA_SOURCE=api` to use the backend, or set it to `local` for browser-only demo data. Then start the frontend:
 
    ```powershell
    cd frontend
@@ -50,4 +51,4 @@ The frontend has an interactive, local-first trip dashboard with group creation,
 
 ## Configuration and secrets
 
-Use `.env.example` as the configuration template. Never commit credentials. AI provider and SIE keys are not required for this initial scaffold and should be added only in the relevant implementation milestone.
+Use the root `.env.example` for backend/PostgreSQL settings and `frontend/.env.example` for browser-visible frontend settings. Never put secrets in `NEXT_PUBLIC_*` variables or commit credentials. AI provider and SIE keys are not required until their integration milestone.
