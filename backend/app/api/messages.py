@@ -8,6 +8,7 @@ from app.database.session import get_db
 from app.models import GroupMember, Message
 from app.schemas.messages import MessageCreate, MessageRead
 from app.services.group_service import get_group
+from app.services.expense_draft_service import process_expense_message
 
 router = APIRouter(tags=["messages"])
 
@@ -33,10 +34,25 @@ def create_message(group_id: UUID, payload: MessageCreate, db: Session = Depends
         sender_member_id=sender.id,
         message_type="TEXT",
         text_content=payload.content.strip(),
+        processing_status="PROCESSING",
     )
     if not message.text_content:
         raise HTTPException(status_code=422, detail="Message text cannot be blank.")
     db.add(message)
+    db.commit()
+    db.refresh(message)
+    processing_status, agent_response, expense_draft_id, agent_summary = process_expense_message(
+        db,
+        group_id=group_id,
+        current_message_id=message.id,
+        sender=sender,
+        text=message.text_content,
+        expense_draft_id=payload.expense_draft_id,
+    )
+    message.processing_status = processing_status
+    message.agent_response = agent_response
+    message.expense_draft_id = expense_draft_id
+    message.agent_summary = agent_summary
     db.commit()
     db.refresh(message)
     return message

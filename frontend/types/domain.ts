@@ -13,6 +13,13 @@ export type GroupMessage = {
   id: string;
   senderMemberId: string;
   content: string;
+  agentResponse?: string | null;
+  agentSummary?: {
+    facts: Array<{ label: string; value: string; basis: "STATED" | "INFERRED" | "CALCULATED" }>;
+    missingFields: string[];
+    draftStatus: string | null;
+  } | null;
+  expenseDraftId?: string | null;
   createdAt: string;
 };
 

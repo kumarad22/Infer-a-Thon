@@ -94,6 +94,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 .message-byline strong { color:#56635a; font-size:10px; font-weight:650; }
 .message-byline time { color:#a9b0aa; font-size:9px; }
 .message-bubble { max-width:540px; padding:10px 13px; border:1px solid #ebeee9; border-radius:2px 11px 11px 11px; background:#fff; color:#59655d; font-size:11px; line-height:1.55; box-shadow:0 2px 6px rgb(40 55 45 / 2%); }
+.message-agent-response { max-width:540px; margin-top:6px; padding:9px 12px; border-left:2px solid #7a9a78; background:#f5f8f3; color:#53634f; font-size:11px; line-height:1.55; white-space:pre-line; }
+.agent-interpretation { display:grid; gap:4px; max-width:540px; margin-top:6px; padding:9px 12px; border:1px solid #e5ebe2; border-radius:7px; background:#fafbf9; color:#59655d; font-size:10px; line-height:1.5; }
+.agent-interpretation > strong { color:#49644d; font-size:10px; }
+.agent-interpretation b { color:#48554a; font-weight:650; }
+.draft-reply-context { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 11px; border:1px solid #dfe9dc; border-bottom:0; border-radius:8px 8px 0 0; background:#f5f8f3; color:#52644e; font-size:10px; }
+.draft-reply-context button { padding:0; border:0; background:transparent; color:#54704f; font-size:10px; text-decoration:underline; cursor:pointer; }
+.agent-resume-draft { margin-top:5px; padding:3px 0; border:0; background:transparent; color:#54704f; font-size:10px; text-decoration:underline; cursor:pointer; }
 .own-message .message-bubble { border-color:#e1ede3; background:#eff6ef; }
 .own-message .message-byline { color:#497158; }
 .expense-card { max-width:560px; margin:14px 0 18px 41px; padding:14px; border:1px solid #e4eae3; border-radius:10px; background:#fff; box-shadow:0 3px 12px rgb(40 55 45 / 3%); }

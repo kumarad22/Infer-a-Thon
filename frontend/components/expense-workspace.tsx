@@ -222,6 +222,7 @@ export default function ExpenseWorkspace() {
   const [hydrated, setHydrated] = useState(false);
   const [activeView, setActiveView] = useState<"conversation" | "people">("conversation");
   const [messageDraft, setMessageDraft] = useState("");
+  const [replyingToExpenseDraftId, setReplyingToExpenseDraftId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [modal, setModal] = useState<"create-group" | "manage-people" | "create-expense" | "edit-expense" | "raise-dispute" | "edit-dispute" | null>(null);
   const [expenseBeingEdited, setExpenseBeingEdited] = useState<ExpenseProposal | null>(null);
@@ -285,6 +286,13 @@ export default function ExpenseWorkspace() {
   const selectedGroupId = selectedGroup?.id;
   const balanceSignature = `${selectedGroup?.members.map((member) => `${member.id}:${member.displayName}`).join("|") ?? ""}#${groupExpenses.map((expense) => `${expense.id}:${expense.status}:${expense.currentVersion}:${expense.confirmedVersion}:${expense.disputes.map((dispute) => dispute.status).join(",")}`).join("|")}`;
   const groupBalance = selectedGroup ? balancesByGroup[selectedGroup.id] : undefined;
+
+  useEffect(() => {
+    const latestDraftMessage = [...(selectedGroup?.messages ?? [])].reverse().find((message) => message.expenseDraftId);
+    setReplyingToExpenseDraftId(latestDraftMessage?.agentSummary?.draftStatus === "COLLECTING_DETAILS"
+      ? latestDraftMessage.expenseDraftId ?? null
+      : null);
+  }, [selectedGroup?.id]);
 
   useEffect(() => {
     if (!API_MODE || !hydrated || !selectedGroup || !selectedMember) return;
@@ -653,8 +661,12 @@ export default function ExpenseWorkspace() {
         const message = await apiClient.sendMessage(selectedGroup.id, {
           senderMemberId: selectedMember.id,
           content,
+          ...(replyingToExpenseDraftId ? { expenseDraftId: replyingToExpenseDraftId } : {}),
         });
         updateGroup(selectedGroup.id, (group) => ({ ...group, messages: [...group.messages, message] }));
+        setReplyingToExpenseDraftId(message.agentSummary?.draftStatus === "COLLECTING_DETAILS"
+          ? message.expenseDraftId ?? null
+          : null);
       } else {
         const message = { id: createId("message"), senderMemberId: selectedMember.id, content, createdAt: new Date().toISOString() };
         const nextWorkspace: WorkspaceData = {
@@ -903,7 +915,7 @@ export default function ExpenseWorkspace() {
                             const ownMessage = message.senderMemberId === selectedMember?.id;
                             return <article className={`message-row ${ownMessage ? "own-message" : ""}`} key={message.id}>
                               <Avatar name={member?.displayName ?? "Member"} index={Math.max(0, memberIndex)} />
-                              <div className="message-body"><div className="message-byline"><strong>{member?.displayName ?? "Group member"}</strong><time>{formatTime(message.createdAt)}</time></div><div className="message-bubble">{message.content}</div></div>
+                              <div className="message-body"><div className="message-byline"><strong>{member?.displayName ?? "Group member"}</strong><time>{formatTime(message.createdAt)}</time></div><div className="message-bubble">{message.content}</div>{message.agentSummary?.facts.length ? <div className="agent-interpretation"><strong>What I understood</strong>{message.agentSummary.facts.map((fact, index) => <span key={`${fact.label}-${index}`}><b>{fact.label}:</b> {fact.value}{fact.basis === "INFERRED" ? " · inferred from group details" : fact.basis === "CALCULATED" ? " · calculated" : ""}</span>)}</div> : null}{message.agentResponse && <div className="message-agent-response">{message.agentResponse}</div>}{message.expenseDraftId && message.agentSummary?.draftStatus === "COLLECTING_DETAILS" && replyingToExpenseDraftId !== message.expenseDraftId && <button className="agent-resume-draft" type="button" onClick={() => setReplyingToExpenseDraftId(message.expenseDraftId ?? null)}>Continue this expense draft</button>}</div>
                             </article>;
                           }
 
@@ -945,6 +957,7 @@ export default function ExpenseWorkspace() {
 
                   <div className="composer-area">
                     <div className="composer-identity"><span>Sending as</span><label className="sender-select-wrap"><Avatar name={selectedMember?.displayName ?? "Select member"} index={Math.max(0, activeMembers.findIndex((member) => member.id === selectedMember?.id))} /><select aria-label="Select message sender" value={selectedMember?.id ?? ""} onChange={(event) => setWorkspace((current) => ({ ...current, selectedMemberId: event.target.value }))} disabled={!activeMembers.length}>{activeMembers.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}</select><span className="select-caret"><Icon name="chevron" size={14} /></span></label></div>
+                    {replyingToExpenseDraftId && <div className="draft-reply-context"><span>Answering an open expense clarification</span><button type="button" onClick={() => setReplyingToExpenseDraftId(null)}>Start a separate message</button></div>}
                     <form className="composer" onSubmit={handleComposerSubmit}><textarea aria-label="Write a message" value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} onKeyDown={handleComposerKey} placeholder="Message the group…" rows={2} disabled={!selectedMember} /><div className="composer-tools"><span className="composer-hint">Press <kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</span><div className="composer-actions">{API_MODE && <button className="expense-add-button" type="button" onClick={() => setModal("create-expense")} disabled={!selectedMember}><Icon name="plus" size={15} /> Expense</button>}<button className="icon-button composer-utility" type="button" title="Media uploads are coming in a later milestone" aria-label="Media uploads coming soon"><Icon name="paperclip" size={18} /></button><button className="icon-button composer-utility" type="button" title="Emoji support is coming soon" aria-label="Emoji support coming soon"><Icon name="smile" size={18} /></button><button className="send-button" type="button" onClick={() => void sendMessage()} disabled={!messageDraft.trim() || !selectedMember || sendingMessage}>{sendingMessage ? "Sending…" : "Send"} <Icon name="send" size={15} /></button></div></div></form>
                   </div>
                 </section>

@@ -12,7 +12,9 @@ export type CreateMemberRequest = Pick<GroupMember, "displayName" | "aliases"> &
   status: Extract<GroupMember["status"], "ACTIVE" | "INVITED">;
 };
 
-export type CreateMessageRequest = Pick<GroupMessage, "senderMemberId" | "content">;
+export type CreateMessageRequest = Pick<GroupMessage, "senderMemberId" | "content"> & {
+  expenseDraftId?: string | null;
+};
 
 export type CreateExpenseRequest = {
   title: string;

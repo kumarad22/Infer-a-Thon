@@ -1,8 +1,10 @@
 from datetime import date, datetime, timezone
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import Uuid
 
 from app.database.base import Base
@@ -97,6 +99,9 @@ class Message(Base):
     sender_member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("group_members.id", ondelete="RESTRICT"), nullable=False, index=True)
     message_type: Mapped[str] = mapped_column(String(16), nullable=False, default="TEXT")
     text_content: Mapped[str] = mapped_column(Text, nullable=False)
+    agent_response: Mapped[str | None] = mapped_column(Text)
+    agent_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    expense_draft_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("expense_drafts.id", ondelete="SET NULL"), index=True)
     timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     processing_status: Mapped[str] = mapped_column(String(20), nullable=False, default="UNPROCESSED")
 
@@ -137,6 +142,23 @@ class Expense(Base):
     versions: Mapped[list["ExpenseVersion"]] = relationship(back_populates="expense", cascade="all, delete-orphan", order_by="ExpenseVersion.version_number")
     approvals: Mapped[list["ExpenseApproval"]] = relationship(back_populates="expense", cascade="all, delete-orphan")
     disputes: Mapped[list["Dispute"]] = relationship(back_populates="expense", cascade="all, delete-orphan")
+
+
+class ExpenseDraft(Base):
+    __tablename__ = "expense_drafts"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    group_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_member_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("group_members.id", ondelete="RESTRICT"), nullable=False, index=True)
+    source_message_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL"), unique=True)
+    submitted_expense_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("expenses.id", ondelete="SET NULL"), unique=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="COLLECTING_DETAILS", index=True)
+    draft_data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    missing_fields: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    last_question: Mapped[str | None] = mapped_column(Text)
+    interpretation_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class ExpenseVersion(Base):
