@@ -52,3 +52,7 @@ The Stage 1 frontend supports group creation, member management, simulated invit
 ## Configuration and secrets
 
 Use the root `.env.example` for backend/PostgreSQL settings and `frontend/.env.example` for browser-visible frontend settings. Never put secrets in `NEXT_PUBLIC_*` variables or commit credentials. AI provider and SIE keys are not required until their integration milestone.
+
+## Permission to Reuse This Project
+
+**Superlinked** has permission to republish this project as an example.
